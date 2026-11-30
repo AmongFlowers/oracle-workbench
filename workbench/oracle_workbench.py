@@ -110,6 +110,8 @@ class Workbench:
         toolbar.pack(fill="x")
         series_tools = ttk.LabelFrame(toolbar, text="系列与提取", padding=5)
         series_tools.pack(side="left", padx=(0, 8))
+        manage_tools = ttk.LabelFrame(toolbar, text="系列图片管理", padding=5)
+        manage_tools.pack(side="left", padx=(0, 8))
         output_tools = ttk.LabelFrame(toolbar, text="图片导出与总集", padding=5)
         output_tools.pack(side="left")
         toolbar = series_tools
@@ -120,6 +122,10 @@ class Workbench:
         self.button(toolbar, "导入系列", self.import_series, primary=True)
         self.button(toolbar, "重新扫描", self.scan)
         self.button(toolbar, "批量提取未处理照片", self.batch)
+        toolbar = manage_tools
+        self.button(toolbar, "添加字形图片", self.add_glyph_image)
+        self.button(toolbar, "替换所选图片", self.replace_glyph_image)
+        self.button(toolbar, "删除所选图片", self.delete_glyph_image)
         toolbar = output_tools
         self.button(toolbar, "导出本系列图片", self.export_images)
         ttk.Label(toolbar, text="格式").pack(side="left", padx=(3, 2))
@@ -292,6 +298,102 @@ class Workbench:
                             style="Primary.TButton" if primary else "TButton")
         button.pack(side="left", padx=(0, 5))
         self.controls.append(button)
+
+    def selected_source_path(self):
+        selection = self.listbox.curselection()
+        if not selection or not self.files:
+            self.status.set("请先在左侧列表中选择一个字形。")
+            return None
+        return self.files[selection[0]]
+
+    def invalidate_glyph(self, path):
+        key = self.key(path)
+        for candidate in (self.png(path), ORACLE / Path(key).with_suffix(".png")):
+            candidate.unlink(missing_ok=True)
+        self.records.pop(key, None)
+        series = path.relative_to(SOURCE).parts[0]
+        for extension in ("svg", "png", "jpg"):
+            directory = IMAGE_EXPORT / series / extension
+            manifest = directory / f".export-{extension}.json"
+            if not manifest.is_file():
+                continue
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                rows = data.get("图片", [])
+            except (OSError, ValueError, AttributeError):
+                continue
+            remaining = []
+            for row in rows:
+                if row.get("原图") == key:
+                    (directory / row.get("文件", "")).unlink(missing_ok=True)
+                else:
+                    remaining.append(row)
+            if remaining:
+                data["图片"] = remaining
+                manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            else:
+                manifest.unlink(missing_ok=True)
+        self.save()
+
+    def add_glyph_image(self):
+        series = self.series.get().strip()
+        if not series:
+            self.status.set("请先选择一个系列。")
+            return
+        filename = filedialog.askopenfilename(parent=self.window, title="添加字形图片",
+                                              filetypes=[("图片", " ".join(f"*{ext}" for ext in sorted(IMAGE_EXTS)))])
+        if not filename:
+            return
+        target = SOURCE / series / Path(filename).name
+        if target.exists() and not messagebox.askokcancel("替换同名图片", f"「{target.name}」已经存在，是否替换？",
+                                                          parent=self.window):
+            return
+        if target.exists():
+            self.invalidate_glyph(target)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(filename, target)
+        except OSError as exc:
+            messagebox.showerror("添加失败", str(exc), parent=self.window)
+            return
+        self.scan()
+        self.status.set(f"已添加「{target.name}」。请提取并确认后再导出。")
+
+    def replace_glyph_image(self):
+        target = self.selected_source_path()
+        if not target:
+            return
+        filename = filedialog.askopenfilename(parent=self.window, title=f"替换「{target.name}」",
+                                              filetypes=[("图片", " ".join(f"*{ext}" for ext in sorted(IMAGE_EXTS)))])
+        if not filename:
+            return
+        if not messagebox.askokcancel("替换字形图片", f"将替换「{target.name}」，原来的提取和修图记录会清除。是否继续？",
+                                      parent=self.window):
+            return
+        self.invalidate_glyph(target)
+        try:
+            shutil.copy2(filename, target)
+        except OSError as exc:
+            messagebox.showerror("替换失败", str(exc), parent=self.window)
+            return
+        self.scan()
+        self.status.set(f"已替换「{target.name}」。请重新提取、修图和确认。")
+
+    def delete_glyph_image(self):
+        target = self.selected_source_path()
+        if not target:
+            return
+        if not messagebox.askokcancel("删除字形图片", f"将删除「{target.name}」以及它的内部处理图和图片导出记录。是否继续？",
+                                      parent=self.window):
+            return
+        self.invalidate_glyph(target)
+        try:
+            target.unlink()
+        except OSError as exc:
+            messagebox.showerror("删除失败", str(exc), parent=self.window)
+            return
+        self.scan()
+        self.status.set(f"已删除「{target.name}」。对应旧 TTF 会在总工作台显示有更新。")
 
     def preview(self, parent, column, title):
         frame = ttk.LabelFrame(parent, text=title, padding=4)
