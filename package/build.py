@@ -18,7 +18,10 @@ def prepare_windows_tools(code):
     with tempfile.TemporaryDirectory() as folder:
         archive = Path(folder) / "7z-extra.7z"
         urllib.request.urlretrieve(url, archive)
-        import py7zr
+        try:
+            import py7zr
+        except ImportError as exc:
+            raise RuntimeError("Windows 构建需要 7-Zip，或安装 py7zr 后再构建。") from exc
         with py7zr.SevenZipFile(archive, mode="r") as bundle:
             bundle.extractall(folder)
         candidates = list(Path(folder).rglob("7z.exe"))

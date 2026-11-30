@@ -3,4 +3,3 @@ Pillow
 numpy
 opencv-python-headless
 fonttools
-py7zr
