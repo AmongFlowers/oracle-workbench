@@ -9,5 +9,6 @@ workbench/__pycache__/
 package/build/
 package/.build-venv/
 package/tools/*.exe
+package/tools/*.dll
 *.pyc
 .DS_Store

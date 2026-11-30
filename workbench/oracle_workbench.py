@@ -252,8 +252,12 @@ class Workbench:
                     tool = self.archive_tool()
                     if not tool:
                         raise ValueError("RAR/7Z 需要 7-Zip。请使用新版安装包，或在电脑上安装 7-Zip 后重试。")
-                    subprocess.run([str(tool), "x", "-y", f"-o{extracted}", str(archive)],
-                                   check=True, capture_output=True, text=True)
+                    result = subprocess.run([str(tool), "x", "-y", f"-o{extracted}", str(archive)],
+                                            capture_output=True, text=True)
+                    if result.returncode:
+                        details = (result.stderr or result.stdout or "").strip().splitlines()
+                        message = details[-1] if details else f"错误码 {result.returncode}"
+                        raise ValueError(f"压缩包解压失败：{message}")
                 image_files = sorted(path for path in extracted.rglob("*")
                                      if path.is_file() and path.suffix.lower() in IMAGE_EXTS
                                      and not any(part.startswith(".") for part in path.relative_to(extracted).parts))
