@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tempfile import TemporaryDirectory
@@ -34,6 +35,7 @@ SOURCE = ROOT / "source"
 ORACLE = ROOT / "oracle"
 ENCODING = ROOT / "encoding"
 IMAGE_EXPORT = ROOT / "images"
+ARCHIVE_EXTS = (".zip", ".rar", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
 STATE = ROOT / "workbench" / "review.json"
 
 
@@ -193,9 +195,32 @@ class Workbench:
         ttk.Label(body, textvariable=self.status, wraplength=950, style="Status.TLabel").pack(fill="x", pady=(10, 0))
         self.scan()
 
+    @staticmethod
+    def archive_tool():
+        candidates = []
+        if getattr(sys, "frozen", False):
+            candidates.append(Path(sys._MEIPASS) / "tools" / ("7z.exe" if sys.platform == "win32" else "7zz"))
+        candidates.extend(Path(name) for name in ("7z", "7zz", "7za"))
+        return next((path for path in candidates if path.is_file() or shutil.which(str(path))), None)
+
+    @staticmethod
+    def archive_suffix(path):
+        lower = path.name.lower()
+        return next((suffix for suffix in ARCHIVE_EXTS if lower.endswith(suffix)), path.suffix.lower())
+
+    @staticmethod
+    def safe_extract_path(root, name):
+        parts = Path(name.replace(chr(92), "/")).parts
+        if not parts or any(not part or part.startswith(".") or part in ("..", "__MACOSX")
+                           or any(char in part for char in ':*?"<>|') for part in parts):
+            return None
+        target = (root / Path(*parts)).resolve()
+        return target if target.is_relative_to(root.resolve()) else None
+
     def import_series(self):
-        filename = filedialog.askopenfilename(parent=self.window, title="导入系列 ZIP",
-                                              filetypes=[("ZIP 压缩包", "*.zip")])
+        patterns = " ".join(f"*{suffix}" for suffix in ARCHIVE_EXTS)
+        filename = filedialog.askopenfilename(parent=self.window, title="导入系列压缩包",
+                                              filetypes=[("压缩包", patterns), ("所有文件", "*")])
         if not filename:
             return
         archive = Path(filename)
@@ -204,32 +229,46 @@ class Workbench:
             imported, skipped = 0, 0
             series = set()
             root = SOURCE.resolve()
-            with ZipFile(archive) as bundle:
-                for member in bundle.infolist():
-                    parts = member.filename.replace(chr(92), "/").split("/")
-                    if member.is_dir() or any(not part or part.startswith(".") or part == "__MACOSX"
-                                              or any(char in part for char in ':*?"<>|') for part in parts):
-                        continue
-                    if Path(parts[-1]).suffix.lower() not in IMAGE_EXTS:
-                        continue
+            with TemporaryDirectory() as extracted:
+                extracted = Path(extracted)
+                suffix = self.archive_suffix(archive)
+                if suffix == ".zip":
+                    with ZipFile(archive) as bundle:
+                        for member in bundle.infolist():
+                            target = self.safe_extract_path(extracted, member.filename)
+                            if target and not member.is_dir():
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                with bundle.open(member) as source, target.open("wb") as output:
+                                    shutil.copyfileobj(source, output)
+                elif suffix in (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz"):
+                    with tarfile.open(archive) as bundle:
+                        for member in bundle.getmembers():
+                            target = self.safe_extract_path(extracted, member.name)
+                            if target and member.isfile():
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                with bundle.extractfile(member) as source, target.open("wb") as output:
+                                    shutil.copyfileobj(source, output)
+                else:
+                    tool = self.archive_tool()
+                    if not tool:
+                        raise ValueError("RAR/7Z 需要 7-Zip。请使用新版安装包，或在电脑上安装 7-Zip 后重试。")
+                    subprocess.run([str(tool), "x", "-y", f"-o{extracted}", str(archive)],
+                                   check=True, capture_output=True, text=True)
+                image_files = sorted(path for path in extracted.rglob("*")
+                                     if path.is_file() and path.suffix.lower() in IMAGE_EXTS
+                                     and not any(part.startswith(".") for part in path.relative_to(extracted).parts))
+                for source in image_files:
+                    relative = source.relative_to(extracted)
+                    parts = list(relative.parts)
                     if len(parts) == 1:
                         parts.insert(0, archive.stem.strip(". ") or "导入系列")
                     target = root.joinpath(*parts)
-                    if not target.resolve().is_relative_to(root):
-                        raise ValueError("压缩包中的图片路径超出 source 目录。")
-                    series.add(parts[0])
                     if target.exists():
                         skipped += 1
                         continue
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    with TemporaryDirectory(dir=target.parent) as staging:
-                        staged = Path(staging) / "image"
-                        with bundle.open(member) as source, staged.open("wb") as output:
-                            shutil.copyfileobj(source, output)
-                        if target.exists():
-                            skipped += 1
-                            continue
-                        staged.replace(target)
+                    shutil.copy2(source, target)
+                    series.add(parts[0])
                     imported += 1
             return imported, skipped, sorted(series)
 

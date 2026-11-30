@@ -8,5 +8,6 @@ workbench/review.json
 workbench/__pycache__/
 package/build/
 package/.build-venv/
+package/tools/*.exe
 *.pyc
 .DS_Store

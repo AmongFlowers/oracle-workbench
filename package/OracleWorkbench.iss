@@ -11,6 +11,7 @@ OutputBaseFilename=OracleWorkbench-Setup
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\OracleWorkbench.exe
+WizardStyle=modern
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -20,6 +21,10 @@ Source: "..\release\OracleWorkbench.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\甲骨文工作台"; Filename: "{app}\OracleWorkbench.exe"
+Name: "{autodesktop}\甲骨文工作台"; Filename: "{app}\OracleWorkbench.exe"; Tasks: desktopicon
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"
 
 [Run]
 Filename: "{app}\OracleWorkbench.exe"; Description: "打开甲骨文工作台"; Flags: nowait postinstall skipifsilent
