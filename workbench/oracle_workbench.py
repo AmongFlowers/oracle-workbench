@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
@@ -158,6 +158,9 @@ class Workbench:
         scroll.pack(side="right", fill="y")
         self.listbox.pack(side="left", fill="y")
         self.listbox.bind("<<ListboxSelect>>", self.select)
+        self.listbox.bind("<Button-2>", self.show_file_menu)
+        self.listbox.bind("<Button-3>", self.show_file_menu)
+        self.listbox.bind("<Control-Button-1>", self.show_file_menu)
         self.window.bind_all("<Return>", self.confirm_and_next)
         self.original = self.preview(panels, 1, "原图 · 涂抹要提取的甲骨文笔画")
         self.result = self.preview(panels, 2, "提取结果 · 黑字白底")
@@ -306,6 +309,39 @@ class Workbench:
             return None
         return self.files[selection[0]]
 
+    def show_file_menu(self, event):
+        index = self.listbox.nearest(event.y)
+        if index < 0 or index >= len(self.files):
+            return "break"
+        self.listbox.selection_clear(0, tk.END)
+        self.listbox.selection_set(index)
+        self.listbox.activate(index)
+        self.listbox.event_generate("<<ListboxSelect>>")
+        menu = tk.Menu(self.window, tearoff=False)
+        menu.add_command(label="重命名输入字", command=self.rename_input_character)
+        menu.tk_popup(event.x_root, event.y_root)
+        menu.grab_release()
+        return "break"
+
+    def rename_input_character(self):
+        path = self.selected_source_path()
+        if not path:
+            return
+        old = self.record(path).get("character", "")
+        character = simpledialog.askstring("重命名输入字", "请输入一个现代汉字作为输入字：",
+                                           initialvalue=old, parent=self.window)
+        if character is None:
+            return
+        character = character.strip()
+        if len(character) != 1 or not character.isprintable() or character.isspace():
+            messagebox.showerror("输入字无效", "请输入一个汉字或其他单字符。", parent=self.window)
+            return
+        record = self.record(path)
+        self.records[self.key(path)] = {**record, "source": path.stat().st_mtime_ns, "character": character}
+        self.save()
+        self.populate(path)
+        self.status.set(f"已将「{path.stem}」的输入字改为「{character}」。重新导出 TTF 后生效。")
+
     def invalidate_glyph(self, path):
         key = self.key(path)
         for candidate in (self.png(path), ORACLE / Path(key).with_suffix(".png")):
@@ -344,6 +380,16 @@ class Workbench:
                                               filetypes=[("图片", " ".join(f"*{ext}" for ext in sorted(IMAGE_EXTS)))])
         if not filename:
             return
+        suggested = re.sub(r"[0-9]+$", "", Path(filename).stem)
+        character = simpledialog.askstring("填写新字", "请输入这张图片对应的输入字：",
+                                           initialvalue=suggested if len(suggested) == 1 else "",
+                                           parent=self.window)
+        if character is None:
+            return
+        character = character.strip()
+        if len(character) != 1 or not character.isprintable() or character.isspace():
+            messagebox.showerror("输入字无效", "请输入一个汉字或其他单字符。", parent=self.window)
+            return
         target = SOURCE / series / Path(filename).name
         if target.exists() and not messagebox.askokcancel("替换同名图片", f"「{target.name}」已经存在，是否替换？",
                                                           parent=self.window):
@@ -356,8 +402,11 @@ class Workbench:
         except OSError as exc:
             messagebox.showerror("添加失败", str(exc), parent=self.window)
             return
+        self.records[self.key(target)] = {"source": target.stat().st_mtime_ns, "character": character}
+        self.save()
         self.scan()
-        self.status.set(f"已添加「{target.name}」。请提取并确认后再导出。")
+        self.populate(target)
+        self.status.set(f"已添加「{character}」对应的图片。请提取并确认后再导出。")
 
     def replace_glyph_image(self):
         target = self.selected_source_path()
@@ -370,14 +419,19 @@ class Workbench:
         if not messagebox.askokcancel("替换字形图片", f"将替换「{target.name}」，原来的提取和修图记录会清除。是否继续？",
                                       parent=self.window):
             return
+        character = self.record(target).get("character", "")
         self.invalidate_glyph(target)
         try:
             shutil.copy2(filename, target)
         except OSError as exc:
             messagebox.showerror("替换失败", str(exc), parent=self.window)
             return
+        if character:
+            self.records[self.key(target)] = {"source": target.stat().st_mtime_ns, "character": character}
+            self.save()
         self.scan()
-        self.status.set(f"已替换「{target.name}」。请重新提取、修图和确认。")
+        self.populate(target)
+        self.status.set(f"已替换「{character or target.name}」的图片。请重新提取、修图和确认。")
 
     def delete_glyph_image(self):
         target = self.selected_source_path()
@@ -447,7 +501,9 @@ class Workbench:
             approved = self.approved(path)
             count += approved
             marker = "✓" if approved else "○" if self.available(path) else "·"
-            self.listbox.insert(tk.END, f"{marker}  {path.stem}")
+            character = self.record(path).get("character", "")
+            label = f"{character} · {path.stem}" if character and character != path.stem else path.stem
+            self.listbox.insert(tk.END, f"{marker}  {label}")
         self.status.set(f"共 {len(self.files)} 张，已确认 {count} 张。" if self.files else "点击「导入系列」选择包含图片的 ZIP。")
         if self.files:
             index = self.files.index(selected) if selected in self.files else 0
