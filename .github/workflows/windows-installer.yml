@@ -37,16 +37,17 @@ jobs:
           }
           & $compiler package/OracleWorkbench.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $install = Start-Process release/OracleWorkbench-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          $installDir = "$env:LOCALAPPDATA\OracleWorkbench-Test"
+          $install = Start-Process release/OracleWorkbench-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$installDir" -Wait -PassThru
           if ($install.ExitCode -ne 0) { exit $install.ExitCode }
-          $test = Start-Process "$env:LOCALAPPDATA\Programs\OracleWorkbench\OracleWorkbench.exe" -ArgumentList '--self-test' -Wait -PassThru
+          $test = Start-Process "$installDir\OracleWorkbench.exe" -ArgumentList '--self-test' -Wait -PassThru
           if ($test.ExitCode -ne 0) { exit $test.ExitCode }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\甲骨文工作台.lnk")) { exit 1 }
-          $uninstaller = "$env:LOCALAPPDATA\Programs\OracleWorkbench\unins000.exe"
+          $uninstaller = "$installDir\unins000.exe"
           if (-not (Test-Path $uninstaller)) { exit 1 }
           $remove = Start-Process $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($remove.ExitCode -ne 0) { exit $remove.ExitCode }
-          if (Test-Path "$env:LOCALAPPDATA\Programs\OracleWorkbench\OracleWorkbench.exe") { exit 1 }
+          if (Test-Path "$installDir\OracleWorkbench.exe") { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: OracleWorkbench-Windows-installer

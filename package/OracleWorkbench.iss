@@ -6,6 +6,10 @@ DefaultDirName={localappdata}\Programs\OracleWorkbench
 DefaultGroupName=甲骨文工作台
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
+DisableDirPage=no
+Uninstallable=yes
+CreateUninstallRegKey=yes
+UninstallDisplayName=甲骨文工作台
 OutputDir=..\release
 OutputBaseFilename=OracleWorkbench-Setup
 Compression=lzma2
@@ -22,6 +26,7 @@ Source: "..\release\OracleWorkbench.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\甲骨文工作台"; Filename: "{app}\OracleWorkbench.exe"
 Name: "{autodesktop}\甲骨文工作台"; Filename: "{app}\OracleWorkbench.exe"; Tasks: desktopicon
+Name: "{autoprograms}\卸载甲骨文工作台"; Filename: "{uninstallexe}"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"
