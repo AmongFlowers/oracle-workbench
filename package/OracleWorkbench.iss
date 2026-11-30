@@ -1,0 +1,25 @@
+[Setup]
+AppId=OracleWorkbench
+AppName=甲骨文工作台
+AppVersion=1.0
+DefaultDirName={localappdata}\Programs\OracleWorkbench
+DefaultGroupName=甲骨文工作台
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+OutputDir=..\release
+OutputBaseFilename=OracleWorkbench-Setup
+Compression=lzma2
+SolidCompression=yes
+UninstallDisplayIcon={app}\OracleWorkbench.exe
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Files]
+Source: "..\release\OracleWorkbench.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\甲骨文工作台"; Filename: "{app}\OracleWorkbench.exe"
+
+[Run]
+Filename: "{app}\OracleWorkbench.exe"; Description: "打开甲骨文工作台"; Flags: nowait postinstall skipifsilent

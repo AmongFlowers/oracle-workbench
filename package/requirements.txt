@@ -1,0 +1,5 @@
+PyInstaller>=6,<7
+Pillow
+numpy
+opencv-python-headless
+fonttools

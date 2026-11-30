@@ -1,0 +1,12 @@
+# User project data and generated output
+source/
+oracle/
+encoding/
+images/
+release/
+workbench/review.json
+workbench/__pycache__/
+package/build/
+package/.build-venv/
+*.pyc
+.DS_Store
