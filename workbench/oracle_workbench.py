@@ -59,6 +59,50 @@ def configure_style(window):
     style.map("Treeview", background=[("selected", "#cfe4d8")], foreground=[("selected", "#193c30")])
 
 
+class FlowFrame(ttk.Frame):
+    """Lay out toolbar groups left-to-right and wrap them as the window narrows."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.items = []
+        self.layout_pending = False
+        self.current_height = 0
+        self.pack_propagate(False)
+        self.bind("<Configure>", self.layout)
+
+    def add(self, widget):
+        self.items.append(widget)
+        widget.place(x=0, y=0)
+        self.after_idle(self.layout)
+
+    def layout(self, _event=None):
+        if self.layout_pending:
+            return
+        self.layout_pending = True
+
+        def arrange():
+            self.layout_pending = False
+            available = max(1, self.winfo_width())
+            x = y = row_height = 0
+            gap = 8
+            for widget in self.items:
+                width = widget.winfo_reqwidth()
+                height = widget.winfo_reqheight()
+                if x and x + width > available:
+                    x = 0
+                    y += row_height + gap
+                    row_height = 0
+                widget.place(x=x, y=y)
+                x += width + gap
+                row_height = max(row_height, height)
+            height = max(1, y + row_height)
+            if height != self.current_height:
+                self.current_height = height
+                self.configure(height=height)
+
+        self.after_idle(arrange)
+
+
 def round_stroke_edges(image, strength):
     ink = (np.asarray(image) < 128).astype(np.uint8) * 255
     padded = cv2.copyMakeBorder(ink, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
@@ -80,7 +124,7 @@ class Workbench:
         configure_style(window)
         window.title("甲骨文字体工作台")
         window.geometry("1210x700")
-        window.minsize(1020, 650)
+        window.minsize(760, 650)
         self.records = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.busy = False
@@ -106,14 +150,14 @@ class Workbench:
         body.pack(expand=True, fill="both")
         ttk.Label(body, text="甲骨文字体工作台", style="Title.TLabel").pack(anchor="w", pady=(0, 9))
         ttk.Label(body, text="原始照片 → 内部已确认字形 → 导出图片或 TTF。修图保存后，两种输出都会使用同一版内部字形。").pack(anchor="w", pady=(0, 9))
-        toolbar = ttk.Frame(body)
+        toolbar = FlowFrame(body)
         toolbar.pack(fill="x")
         series_tools = ttk.LabelFrame(toolbar, text="系列与提取", padding=5)
-        series_tools.pack(side="left", padx=(0, 8))
+        toolbar.add(series_tools)
         manage_tools = ttk.LabelFrame(toolbar, text="系列图片管理", padding=5)
-        manage_tools.pack(side="left", padx=(0, 8))
+        toolbar.add(manage_tools)
         output_tools = ttk.LabelFrame(toolbar, text="图片导出与总集", padding=5)
-        output_tools.pack(side="left")
+        toolbar.add(output_tools)
         toolbar = series_tools
         ttk.Label(toolbar, text="系列").pack(side="left")
         self.series_box = ttk.Combobox(toolbar, textvariable=self.series, state="readonly", width=16)
