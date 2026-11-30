@@ -25,9 +25,11 @@ from oracle_font import GLYPH_SCALE, build_font, export_image as export_glyph_im
 def data_root():
     if not getattr(sys, "frozen", False):
         return Path(__file__).resolve().parents[1]
+    if sys.platform == "win32":
+        return Path(sys.executable).resolve().parent
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "OracleWorkbench"
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "OracleWorkbench"
+    return Path.home() / "OracleWorkbench"
 
 
 ROOT = data_root()
@@ -57,6 +59,19 @@ def configure_style(window):
     style.configure("Treeview", rowheight=33, background=surface, fieldbackground=surface, foreground=ink)
     style.configure("Treeview.Heading", padding=(6, 7), background="#e8eee8", foreground=ink)
     style.map("Treeview", background=[("selected", "#cfe4d8")], foreground=[("selected", "#193c30")])
+
+
+def center_window(window, parent=None):
+    window.update_idletasks()
+    width = window.winfo_width() or window.winfo_reqwidth()
+    height = window.winfo_height() or window.winfo_reqheight()
+    if parent is not None and parent.winfo_ismapped():
+        x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
+    else:
+        x = (window.winfo_screenwidth() - width) // 2
+        y = (window.winfo_screenheight() - height) // 2
+    window.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
 
 
 class FlowFrame(ttk.Frame):
@@ -172,14 +187,6 @@ class Workbench:
         self.button(toolbar, "删除所选图片", self.delete_glyph_image)
         toolbar = output_tools
         self.button(toolbar, "导出本系列图片", self.export_images)
-        ttk.Label(toolbar, text="格式").pack(side="left", padx=(3, 2))
-        image_format = ttk.Combobox(toolbar, textvariable=self.image_format, values=("SVG", "PNG", "JPG"),
-                                    state="readonly", width=5)
-        image_format.pack(side="left")
-        ttk.Label(toolbar, text="像素").pack(side="left", padx=(5, 2))
-        pixels = ttk.Spinbox(toolbar, from_=128, to=4096, increment=128, width=6, textvariable=self.image_pixels)
-        pixels.pack(side="left", padx=(0, 8))
-        self.controls.extend((image_format, pixels))
         ttk.Label(toolbar, text="字体放大").pack(side="left", padx=(8, 2))
         scale = ttk.Spinbox(toolbar, from_=1.00, to=1.35, increment=0.05, width=5, textvariable=self.glyph_scale)
         scale.pack(side="left")
@@ -1019,6 +1026,7 @@ class Workbench:
         canvas.bind("<Button-4>", wheel_zoom)
         canvas.bind("<Button-5>", wheel_zoom)
         canvas.bind("<Destroy>", cancel_wheel_zoom)
+        center_window(dialog, self.window)
         redraw()
 
     def approve(self):
@@ -1238,6 +1246,7 @@ class Workbench:
                    style="Primary.TButton").pack(side="right", padx=6)
         dialog.bind("<Return>", lambda _: accept())
         dialog.bind("<Escape>", lambda _: dialog.destroy())
+        center_window(dialog, parent)
         dialog.wait_window()
         return result[0] if result else None
 
@@ -1270,7 +1279,7 @@ class Workbench:
     def export_images(self, series=None, settings=None, confirm=True):
         parent = self.library if series is not None else self.window
         series = series or self.series.get()
-        settings = settings or (self.choose_image_settings(parent) if series is not None else self.read_image_settings())
+        settings = settings or self.choose_image_settings(parent)
         if not series or settings is None:
             return
         image_format, pixels = settings
@@ -1350,6 +1359,7 @@ class Workbench:
             self.button(actions, "打开图片导出目录", lambda: self.open_library_directory(IMAGE_EXPORT))
             self.button(actions, "打开 TTF 总目录", lambda: self.open_library_directory(ENCODING))
             ttk.Label(panel, textvariable=self.library_status, wraplength=800, style="Status.TLabel").pack(fill="x")
+            center_window(self.library, self.window)
         self.refresh_library()
         self.library.deiconify()
         self.library.lift()
