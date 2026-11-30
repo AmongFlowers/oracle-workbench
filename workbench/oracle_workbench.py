@@ -105,6 +105,7 @@ class Workbench:
         body = ttk.Frame(window, padding=16)
         body.pack(expand=True, fill="both")
         ttk.Label(body, text="甲骨文字体工作台", style="Title.TLabel").pack(anchor="w", pady=(0, 9))
+        ttk.Label(body, text="原始照片 → 内部已确认字形 → 导出图片或 TTF。修图保存后，两种输出都会使用同一版内部字形。").pack(anchor="w", pady=(0, 9))
         toolbar = ttk.Frame(body)
         toolbar.pack(fill="x")
         series_tools = ttk.LabelFrame(toolbar, text="系列与提取", padding=5)
@@ -1113,7 +1114,7 @@ class Workbench:
                                                           "font_export", "image_folder", "font_folder"),
                                           show="headings", selectmode="browse")
             for column, heading, width in (
-                ("series", "系列", 110), ("images", "字形图片", 215), ("exports", "图片导出状态", 225),
+                ("series", "系列", 110), ("images", "内部已确认字形", 215), ("exports", "图片导出状态", 225),
                 ("status", "TTF 状态", 135), ("image_export", "图片操作", 90), ("font_export", "字体操作", 90),
                 ("image_folder", "图片目录", 95), ("font_folder", "字体目录", 90),
             ):
@@ -1162,7 +1163,7 @@ class Workbench:
         else:
             total_detail = "总字体尚未生成"
         self.library_status.set(
-            f"找到 {len(fonts)} 个系列 TTF。{total_detail}。\n"
+            f"内部已确认字形是图片和 TTF 的共同来源。找到 {len(fonts)} 个系列 TTF。{total_detail}。\n"
             f"总字体路径：{total}\n映射表：{total_map}"
         )
 
