@@ -546,7 +546,7 @@ class Workbench:
             count += approved
             marker = "✓" if approved else "○" if self.available(path) else "·"
             character = self.record(path).get("character", "")
-            label = f"{character} · {path.stem}" if character and character != path.stem else path.stem
+            label = character or path.stem
             self.listbox.insert(tk.END, f"{marker}  {label}")
         self.status.set(f"共 {len(self.files)} 张，已确认 {count} 张。" if self.files else "点击「导入系列」选择包含图片的 ZIP。")
         if self.files:
@@ -573,7 +573,14 @@ class Workbench:
         return "break"
 
     def confirm_and_next(self, _event=None):
-        if self.busy or (_event and _event.widget.winfo_toplevel() != self.window):
+        if _event:
+            try:
+                event_top = self.window.tk.call("winfo", "toplevel", str(_event.widget))
+            except tk.TclError:
+                event_top = str(self.window)
+        else:
+            event_top = str(self.window)
+        if self.busy or event_top != str(self.window):
             return "break"
         if self.approve():
             self.next_file()
