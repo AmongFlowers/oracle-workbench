@@ -883,9 +883,9 @@ class Workbench:
         return result
 
     def image_export_status(self, series):
-        directory = IMAGE_EXPORT / series
         labels = []
         for extension in ("svg", "png", "jpg"):
+            directory = IMAGE_EXPORT / series / extension
             manifest = directory / f".export-{extension}.json"
             if not manifest.is_file():
                 if any(directory.rglob(f"*.{extension}")):
@@ -979,7 +979,57 @@ class Workbench:
         self.run(f"正在导出「{series}」…", lambda: self.publish(font, mapping, generate), done, parent=self.library)
 
     def export_image_paths(self, series, image_format):
-        return IMAGE_EXPORT / series, image_format.lower()
+        extension = image_format.lower()
+        return IMAGE_EXPORT / series / extension, extension
+
+    def choose_image_settings(self, parent):
+        dialog = tk.Toplevel(parent)
+        dialog.title("导出图片")
+        dialog.transient(parent)
+        dialog.grab_set()
+        panel = ttk.Frame(dialog, padding=16)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text="选择图片格式和尺寸", style="Title.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        image_format = tk.StringVar(dialog, value=self.image_format.get())
+        pixels = tk.IntVar(dialog, value=self.image_pixels.get())
+        ttk.Label(panel, text="图片格式").grid(row=1, column=0, sticky="w", pady=5)
+        ttk.Combobox(panel, textvariable=image_format, values=("SVG", "PNG", "JPG"),
+                     state="readonly", width=10).grid(row=1, column=1, sticky="w", pady=5)
+        ttk.Label(panel, text="最长边像素").grid(row=2, column=0, sticky="w", pady=5)
+        ttk.Spinbox(panel, from_=128, to=4096, increment=128, width=10,
+                    textvariable=pixels).grid(row=2, column=1, sticky="w", pady=5)
+        result = []
+
+        def accept():
+            selected = image_format.get().strip().upper()
+            try:
+                size = pixels.get()
+            except tk.TclError:
+                return
+            if selected not in {"SVG", "PNG", "JPG"} or not 128 <= size <= 4096:
+                messagebox.showerror("设置无效", "请选择 SVG、PNG 或 JPG，像素请输入 128 到 4096。", parent=dialog)
+                return
+            self.image_format.set(selected)
+            self.image_pixels.set(size)
+            result.append((selected.lower(), size))
+            dialog.destroy()
+
+        buttons = ttk.Frame(panel)
+        buttons.grid(row=3, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        ttk.Button(buttons, text="取消", command=dialog.destroy).pack(side="right")
+        ttk.Button(buttons, text="继续导出", command=accept,
+                   style="Primary.TButton").pack(side="right", padx=6)
+        dialog.bind("<Return>", lambda _: accept())
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        dialog.wait_window()
+        return result[0] if result else None
+
+    def image_export_exists(self, series, image_format):
+        directory, extension = self.export_image_paths(series, image_format)
+        return directory.is_dir() and (
+            any(directory.rglob(f"*.{extension}")) or
+            (directory / f".export-{extension}.json").is_file())
 
     def export_images_for_series(self, series, image_format, pixels, glyph_scale):
         output_dir, extension = self.export_image_paths(series, image_format)
@@ -1001,10 +1051,10 @@ class Workbench:
             staged_manifest.replace(manifest)
         return len(rows), output_dir
 
-    def export_images(self, series=None):
+    def export_images(self, series=None, settings=None, confirm=True):
         parent = self.library if series is not None else self.window
         series = series or self.series.get()
-        settings = self.read_image_settings()
+        settings = settings or (self.choose_image_settings(parent) if series is not None else self.read_image_settings())
         if not series or settings is None:
             return
         image_format, pixels = settings
@@ -1017,10 +1067,14 @@ class Workbench:
             if parent is self.library:
                 self.library_status.set(self.status.get())
             return
-        if not messagebox.askokcancel(
-            "导出系列图片", f"将导出 {count} 个字形为 {image_format.upper()}（{pixels}×{pixels}）。\n已有同名图片会覆盖。",
-            parent=parent,
-        ):
+        has_old = self.image_export_exists(series, image_format)
+        if confirm and has_old and not messagebox.askokcancel(
+            "覆盖图片导出", f"「{series}」的 {image_format.upper()} 图片已经存在。是否覆盖？",
+            parent=parent):
+            return
+        if confirm and not has_old and not messagebox.askokcancel(
+            "导出系列图片", f"将导出 {count} 个字形为 {image_format.upper()}（{pixels}×{pixels}）。",
+            parent=parent):
             return
 
         def done(result):
@@ -1097,7 +1151,7 @@ class Workbench:
             self.font_list.insert("", "end", iid=series, tags=("alternate",) if index % 2 else (), values=(
                 series, f"{images} · {generated}/{len(paths)} 张 · 已确认 {confirmed} 张",
                 self.image_export_status(series), self.series_status(series, font, mapping),
-                "导出图片", "导出 TTF", "打开图片", "打开 TTF",
+                "▶ 导出图片", "▶ 导出 TTF", "📁 图片文件夹", "📁 TTF 文件夹",
             ))
         if selected and self.font_list.exists(selected[0]):
             self.font_list.selection_set(selected[0])
@@ -1208,7 +1262,7 @@ class Workbench:
                  done, parent=self.library)
 
     def export_all_images(self):
-        settings = self.read_image_settings()
+        settings = self.choose_image_settings(self.library)
         if settings is None:
             return
         image_format, pixels = settings
@@ -1219,8 +1273,13 @@ class Workbench:
         if not series:
             self.library_status.set("请先扫描并确认至少一个系列字形。")
             return
+        has_old = any(self.image_export_exists(name, image_format) for name in series)
+        if has_old and not messagebox.askokcancel(
+            "覆盖图片导出", f"已有系列存在 {image_format.upper()} 图片。是否覆盖这些系列的导出？",
+            parent=self.library):
+            return
         if not messagebox.askokcancel(
-            "导出全部系列图片", f"将导出 {len(series)} 个系列为 {image_format.upper()}（{pixels}×{pixels}）。\n已有同名图片会覆盖。",
+            "导出全部系列图片", f"将导出 {len(series)} 个系列为 {image_format.upper()}（{pixels}×{pixels}）。",
             parent=self.library,
         ):
             return
