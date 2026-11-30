@@ -884,13 +884,16 @@ class Workbench:
         return result
 
     def image_export_status(self, series):
+        total = len(self.groups.get(series, []))
+        approved = sum(self.approved(path) for path in self.groups.get(series, []))
+        count = f"{approved}/{total}（缺 {total - approved}）" if total else "0/0"
         labels = []
         for extension in ("svg", "png", "jpg"):
             directory = IMAGE_EXPORT / series / extension
             manifest = directory / f".export-{extension}.json"
             if not manifest.is_file():
                 if any(directory.rglob(f"*.{extension}")):
-                    labels.append(f"{extension.upper()} 待重新导出")
+                    labels.append(f"{extension.upper()} 待重新导出 · {count}")
                 continue
             try:
                 previous = json.loads(manifest.read_text(encoding="utf-8"))
@@ -898,29 +901,32 @@ class Workbench:
                 fresh = previous["图片"] == current and all((directory / row["文件"]).is_file() for row in current)
             except (OSError, ValueError, KeyError, TypeError):
                 fresh = False
-            labels.append(f"{extension.upper()} {'已导出' if fresh else '有更新'}")
-        return " / ".join(labels) or "未导出"
+            labels.append(f"{extension.upper()} {'已导出' if fresh else '有更新'} · {count}")
+        return " / ".join(labels) or f"未导出 · 可导出 {count}"
 
     def series_status(self, series, font, mapping):
+        total = len(self.groups.get(series, []))
+        approved = sum(self.approved(path) for path in self.groups.get(series, []))
+        count = f"{approved}/{total}（缺 {total - approved}）" if total else "0/0"
         if not font.is_file():
-            return "未导出"
+            return f"未导出 · 可导出 {count}"
         if series not in self.groups:
             return "已导出 · 无源图"
         try:
             previous = json.loads(mapping.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return "已导出 · 编码表不可用"
+            return f"已导出 · 编码表不可用 · {count}"
         _, current = self.series_data(series)
         # The scale used for a previous export does not change its source image version.
         previous = [{k: v for k, v in row.items() if k != "字体放大比例"} for row in previous]
         current = [{k: v for k, v in row.items() if k != "字体放大比例"} for row in current]
         if previous == current:
-            return "已导出"
+            return f"已导出 · {count}"
         # Accept exports made before the encoding table included image revisions.
         legacy = [{key: value for key, value in row.items() if key != "黑白图版本"} for row in current]
         if previous == legacy and all(row["黑白图版本"] <= font.stat().st_mtime_ns for row in current):
-            return "已导出"
-        return "已导出 · 有更新"
+            return f"已导出 · {count}"
+        return f"已导出 · 有更新 · {count}"
 
     def refresh_export_status(self):
         series = self.series.get()
