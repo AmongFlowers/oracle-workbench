@@ -1,7 +1,7 @@
 [Setup]
 AppId=OracleWorkbench
 AppName=甲骨文工作台
-AppVersion=1.0
+AppVersion=1.1
 DefaultDirName={localappdata}\Programs\OracleWorkbench
 DefaultGroupName=甲骨文工作台
 PrivilegesRequired=lowest

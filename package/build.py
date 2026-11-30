@@ -35,7 +35,7 @@ def prepare_windows_tools(code):
 code = Path(__file__).resolve().parents[1]
 name = "OracleWorkbench"
 options = [
-    "--clean", "--windowed", "--name", name,
+    "--clean", "--noconfirm", "--windowed", "--name", name,
     "--distpath", str(code / "release"),
     "--workpath", str(code / "package" / "build"),
     "--specpath", str(code / "package" / "build"),
