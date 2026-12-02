@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from extract_oracle import IMAGE_EXTS, brush_mask, process
 from oracle_font import GLYPH_SCALE, build_font, export_image as export_glyph_image, merge_fonts
+from oracle_vector import ensure_vector
 
 
 def data_root():
@@ -164,7 +165,7 @@ class Workbench:
         body = ttk.Frame(window, padding=16)
         body.pack(expand=True, fill="both")
         ttk.Label(body, text="甲骨文字体工作台", style="Title.TLabel").pack(anchor="w", pady=(0, 9))
-        ttk.Label(body, text="原始照片 → 内部已确认字形 → 导出图片或 TTF。修图保存后，两种输出都会使用同一版内部字形。").pack(anchor="w", pady=(0, 9))
+        ttk.Label(body, text="提取与修图 → 确认并生成 SVG 轮廓 → 导出图片或 TTF。两种输出共用同一份矢量轮廓。").pack(anchor="w", pady=(0, 9))
         toolbar = FlowFrame(body)
         toolbar.pack(fill="x")
         series_tools = ttk.LabelFrame(toolbar, text="系列与提取", padding=5)
@@ -214,7 +215,7 @@ class Workbench:
         self.listbox.bind("<Control-Button-1>", self.show_file_menu)
         self.window.bind_all("<Return>", self.confirm_and_next)
         self.original = self.preview(panels, 1, "原图 · 涂抹要提取的甲骨文笔画")
-        self.result = self.preview(panels, 2, "提取结果 · 黑字白底")
+        self.result = self.preview(panels, 2, "PNG 编辑稿 · 确认后生成矢量轮廓")
         self.original.bind("<ButtonPress-1>", self.start_stroke)
         self.original.bind("<B1-Motion>", self.move_stroke)
         self.original.bind("<ButtonRelease-1>", self.end_stroke)
@@ -396,6 +397,7 @@ class Workbench:
     def invalidate_glyph(self, path):
         key = self.key(path)
         for candidate in (self.png(path), ORACLE / Path(key).with_suffix(".png")):
+            candidate.with_suffix(".svg").unlink(missing_ok=True)
             candidate.unlink(missing_ok=True)
         self.records.pop(key, None)
         series = path.relative_to(SOURCE).parts[0]
@@ -1047,9 +1049,16 @@ class Workbench:
         if not settings_match:
             self.status.set("涂抹范围或阈值已修改，请重新提取后再确认。")
             return False
+        try:
+            svg = ensure_vector(png)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("矢量轮廓生成失败", str(exc), parent=self.window)
+            return False
         self.records[self.key(path)] = {
             **record, "source": path.stat().st_mtime_ns,
             "approved": png.stat().st_mtime_ns, "character": character,
+            "vector": svg.relative_to(ORACLE).as_posix(),
+            "vector_revision": sha256(svg.read_bytes()).hexdigest(),
         }
         self.records[self.key(path)].pop("draft", None)
         self.save()
@@ -1074,18 +1083,21 @@ class Workbench:
             if not self.approved(path):
                 continue
             char, png = self.record(path)["character"], self.available(path)
-            rows.append((char, png))
+            svg = ensure_vector(png)
+            rows.append((char, svg))
             entries.append({
                 "输入字": char, "Unicode": f"U+{ord(char):04X}", "原图": self.key(path),
                 "黑白图": png.relative_to(ORACLE).as_posix(), "黑白图版本": png.stat().st_mtime_ns,
                 "字体放大比例": GLYPH_SCALE,
                 "字形版本 ID": self.image_revision(png),
+                "矢量图": svg.relative_to(ORACLE).as_posix(),
             })
         return rows, entries
 
     @staticmethod
     def image_revision(png):
-        return sha256(f"{png.stat().st_mtime_ns}:".encode() + png.read_bytes()).hexdigest()
+        svg = ensure_vector(png)
+        return sha256(f"{png.stat().st_mtime_ns}:".encode() + png.read_bytes() + svg.read_bytes()).hexdigest()
 
     def image_export_rows(self, series, extension):
         result = []
@@ -1221,14 +1233,23 @@ class Workbench:
         ttk.Combobox(panel, textvariable=image_format, values=("SVG", "PNG", "JPG"),
                      state="readonly", width=10).grid(row=1, column=1, sticky="w", pady=5)
         ttk.Label(panel, text="最长边像素").grid(row=2, column=0, sticky="w", pady=5)
-        ttk.Spinbox(panel, from_=128, to=4096, increment=128, width=10,
-                    textvariable=pixels).grid(row=2, column=1, sticky="w", pady=5)
+        size_control = ttk.Spinbox(panel, from_=128, to=4096, increment=128, width=10,
+                                  textvariable=pixels)
+        size_control.grid(row=2, column=1, sticky="w", pady=5)
+        ttk.Label(panel, text="SVG 保留矢量曲线；像素设置仅用于 PNG、JPG。").grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=5)
+
+        def update_size_control(*_):
+            size_control.configure(state="disabled" if image_format.get() == "SVG" else "normal")
+
+        image_format.trace_add("write", update_size_control)
+        update_size_control()
         result = []
 
         def accept():
             selected = image_format.get().strip().upper()
             try:
-                size = pixels.get()
+                size = 1000 if selected == "SVG" else pixels.get()
             except tk.TclError:
                 return
             if selected not in {"SVG", "PNG", "JPG"} or not 128 <= size <= 4096:
@@ -1240,7 +1261,7 @@ class Workbench:
             dialog.destroy()
 
         buttons = ttk.Frame(panel)
-        buttons.grid(row=3, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        buttons.grid(row=4, column=0, columnspan=2, sticky="e", pady=(14, 0))
         ttk.Button(buttons, text="取消", command=dialog.destroy).pack(side="right")
         ttk.Button(buttons, text="继续导出", command=accept,
                    style="Primary.TButton").pack(side="right", padx=6)
@@ -1266,7 +1287,8 @@ class Workbench:
             for row in rows:
                 destination = Path(staging) / row["文件"]
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                export_glyph_image(self.available(SOURCE / row["原图"]), destination, image_format, pixels, glyph_scale)
+                svg = ensure_vector(self.available(SOURCE / row["原图"]))
+                export_glyph_image(svg, destination, image_format, pixels, glyph_scale)
             staged_manifest.write_text(json.dumps({"图片": rows, "最长边": pixels, "放大比例": glyph_scale},
                                                    ensure_ascii=False, indent=2), encoding="utf-8")
             for row in rows:
@@ -1388,7 +1410,7 @@ class Workbench:
         else:
             total_detail = "总字体尚未生成"
         self.library_status.set(
-            f"内部已确认字形是图片和 TTF 的共同来源。找到 {len(fonts)} 个系列 TTF。{total_detail}。\n"
+            f"已确认 SVG 轮廓是图片和 TTF 的共同来源。找到 {len(fonts)} 个系列 TTF。{total_detail}。\n"
             f"总字体路径：{total}\n映射表：{total_map}"
         )
 
@@ -1527,8 +1549,10 @@ if __name__ == "__main__":
             image = Image.new("L", (128, 128), 255)
             image.paste(0, (40, 20, 80, 100))
             round_stroke_edges(image, 0.75).save(sample)
-            export_glyph_image(sample, root / "sample.svg")
-            build_font([("刀", sample)], "Oracle Workbench Test", root / "sample.ttf")
+            svg = ensure_vector(sample)
+            export_glyph_image(svg, root / "export.svg")
+            export_glyph_image(svg, root / "export.png", "png", 512)
+            build_font([("刀", svg)], "Oracle Workbench Test", root / "sample.ttf")
         print(f"Self-test passed. Project data directory: {ROOT}")
         raise SystemExit(0)
     window = tk.Tk()

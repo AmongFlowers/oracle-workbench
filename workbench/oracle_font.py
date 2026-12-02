@@ -4,8 +4,11 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
-import cv2
+import shutil
 import numpy as np
+from fontTools.pens.basePen import BasePen
+from fontTools.svgLib.path import parse_path
+from oracle_vector import draw_vector, vector_path
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
@@ -16,42 +19,9 @@ from PIL import ImageDraw
 GLYPH_SCALE = 1.20
 
 
-def outline_polygons(path, glyph_scale=GLYPH_SCALE):
-    with Image.open(path) as image:
-        mask = (np.asarray(image.convert("L").resize((1000, 1000))) < 128).astype(np.uint8)
-    contours, _ = cv2.findContours(mask, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
-    polygons = []
-    for contour in contours:
-        if abs(cv2.contourArea(contour)) < 3:
-            continue
-        polygon = cv2.approxPolyDP(contour, 0.7, True).reshape(-1, 2)
-        if len(polygon) < 3:
-            continue
-        points = [
-            (round(500 + (x - 500) * glyph_scale), round((849 - y) * glyph_scale))
-            for x, y in polygon
-        ]
-        polygons.append(points)
-    if not polygons:
-        raise ValueError(f"{path.name} 没有可用轮廓")
-    all_points = [point for polygon in polygons for point in polygon]
-    min_x = min(point[0] for point in all_points)
-    max_x = max(point[0] for point in all_points)
-    min_y = min(point[1] for point in all_points)
-    max_y = max(point[1] for point in all_points)
-    x_shift = 500 - (min_x + max_x) / 2
-    y_shift = 500 - (min_y + max_y) / 2
-    return [[(round(x + x_shift), round(y + y_shift)) for x, y in polygon] for polygon in polygons]
-
-
 def trace(path, glyph_scale=GLYPH_SCALE):
-    polygons = outline_polygons(path, glyph_scale)
     pen = TTGlyphPen(None)
-    for points in polygons:
-        pen.moveTo(points[0])
-        for point in points[1:]:
-            pen.lineTo(point)
-        pen.closePath()
+    draw_vector(path, pen, glyph_scale)
     glyph = pen.glyph()
     if not glyph.numberOfContours:
         raise ValueError(f"{path.name} 没有可用轮廓")
@@ -59,55 +29,69 @@ def trace(path, glyph_scale=GLYPH_SCALE):
     return glyph
 
 
+class RasterPen(BasePen):
+    """Flatten vector curves only for raster output, never for SVG or TTF."""
+
+    def __init__(self, scale, x0, y0):
+        super().__init__(None)
+        self.scale, self.x0, self.y0 = scale, x0, y0
+        self.polygons = []
+        self.points = []
+
+    def _point(self, point):
+        return ((point[0] - self.x0) * self.scale, (point[1] - self.y0) * self.scale)
+
+    def _moveTo(self, point):
+        self.points = [self._point(point)]
+
+    def _lineTo(self, point):
+        self.points.append(self._point(point))
+
+    def _qCurveToOne(self, control, end):
+        start = self._getCurrentPoint()
+        # Sample at subpixel intervals for antialiased image output.
+        length = sum(np.linalg.norm(np.asarray(b) - a) for a, b in ((start, control), (control, end)))
+        steps = max(2, int(length * self.scale / 2) + 1)
+        for t in np.linspace(0, 1, steps + 1)[1:]:
+            point = tuple((1-t)**2 * a + 2*(1-t)*t*b + t*t*c for a,b,c in zip(start, control, end))
+            self.points.append(self._point(point))
+
+    def _closePath(self):
+        self.polygons.append(self.points)
+
+    def _endPath(self):
+        self._closePath()
+
+
 def export_image(path, destination, image_format="svg", pixels=1000, glyph_scale=GLYPH_SCALE):
-    """Export one reviewed glyph as SVG, PNG, or JPG."""
-    polygons = outline_polygons(path, glyph_scale)
-    all_points = [point for polygon in polygons for point in polygon]
-    min_x = min(x for x, _ in all_points)
-    max_x = max(x for x, _ in all_points)
-    min_y = min(1000 - y for _, y in all_points)
-    max_y = max(1000 - y for _, y in all_points)
-    width = max(1, max_x - min_x)
-    height = max(1, max_y - min_y)
+    """Export the persisted vector master, or render it at the requested size."""
+    svg, data, (x0, y0, x1, y1) = vector_path(path)
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     image_format = image_format.lower()
     if image_format == "svg":
-        path_data = []
-        for polygon in polygons:
-            x, y = polygon[0]
-            commands = [f"M {x - min_x} {1000 - y - min_y}"]
-            commands.extend(f"L {x - min_x} {1000 - y - min_y}" for x, y in polygon[1:])
-            commands.append("Z")
-            path_data.append(" ".join(commands))
-        svg = (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-            f'viewBox="0 0 {width} {height}">\n'
-            f'<path d="{" ".join(path_data)}" fill="#000" fill-rule="evenodd"/>\n'
-            '</svg>\n'
-        )
-        destination.write_text(svg, encoding="utf-8")
+        if destination.resolve() != svg.resolve():
+            shutil.copyfile(svg, destination)
         return
     if image_format not in {"png", "jpg", "jpeg"}:
         raise ValueError(f"不支持的图片格式：{image_format}")
     if not 128 <= pixels <= 4096:
         raise ValueError("图片像素请输入 128 到 4096。")
+    width, height = x1-x0, y1-y0
     scale = (pixels - 1) / max(width, height)
-    output_width = max(1, round(width * scale) + 1)
-    output_height = max(1, round(height * scale) + 1)
-    mask = Image.new("L", (output_width, output_height), 0)
-    points = [[(round((x - min_x) * scale), round((1000 - y - min_y) * scale)) for x, y in polygon]
-              for polygon in polygons]
-    for polygon in points:
-        contour = Image.new("L", (output_width, output_height), 0)
+    output_size = (max(1, round(width*scale)+1), max(1, round(height*scale)+1))
+    supersample = 2
+    pen = RasterPen(scale * supersample, x0, y0)
+    parse_path(data, pen)
+    mask = Image.new("L", tuple(side * supersample for side in output_size), 0)
+    for polygon in pen.polygons:
+        contour = Image.new("L", mask.size, 0)
         ImageDraw.Draw(contour).polygon(polygon, fill=255)
         mask = Image.fromarray(np.bitwise_xor(np.asarray(mask), np.asarray(contour)))
-    image = Image.new("RGB", (output_width, output_height), "white")
+    mask = mask.resize(output_size, Image.Resampling.LANCZOS)
+    image = Image.new("RGB", output_size, "white")
     image.paste("black", mask=mask)
-    if image_format == "jpeg":
-        image_format = "jpg"
-    if image_format == "jpg":
+    if image_format in {"jpg", "jpeg"}:
         image.save(destination, format="JPEG", quality=95)
     else:
         image.save(destination, format="PNG")
