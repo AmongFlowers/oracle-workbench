@@ -10,6 +10,8 @@ package/build/
 package/.build-venv/
 package/tools/*.exe
 package/tools/*.dll
+package/tools/mac/
+package/tools/License.txt
 package/runtime/
 *.pyc
 .DS_Store

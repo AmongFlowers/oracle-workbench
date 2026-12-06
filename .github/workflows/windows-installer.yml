@@ -1,4 +1,4 @@
-name: Windows installer
+name: Desktop installers
 on:
   push:
     branches: [main]
@@ -16,11 +16,14 @@ jobs:
       - name: Prepare archive support
         shell: pwsh
         run: |
-          choco install 7zip.commandline --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'C:\Program Files\7-Zip\7z.dll')) {
+            choco install 7zip --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           New-Item -ItemType Directory -Force package/tools | Out-Null
           Copy-Item "C:\Program Files\7-Zip\7z.exe" package/tools/7z.exe -Force
           Copy-Item "C:\Program Files\7-Zip\7z.dll" package/tools/7z.dll -Force
+          Copy-Item "C:\Program Files\7-Zip\License.txt" package/tools/License.txt -Force
           if (-not (Test-Path package/tools/7z.exe)) { exit 1 }
           if (-not (Test-Path package/tools/7z.dll)) { exit 1 }
       - name: Bundle application
@@ -59,7 +62,9 @@ jobs:
           foreach ($name in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
             if (-not (Test-Path "$installDir\$name")) { throw "Installer did not deploy $name" }
           }
-          $test = Start-Process "$installDir\OracleWorkbench.exe" -ArgumentList '--self-test' -Wait -PassThru
+          $rarSample = "$env:RUNNER_TEMP\rar5-solid.rar"
+          Invoke-WebRequest 'https://raw.githubusercontent.com/markokr/rarfile/master/test/files/rar5-solid.rar' -OutFile $rarSample
+          $test = Start-Process "$installDir\OracleWorkbench.exe" -ArgumentList '--self-test', "`"$rarSample`"" -Wait -PassThru
           if ($test.ExitCode -ne 0) { exit $test.ExitCode }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\甲骨文工作台.lnk")) { exit 1 }
           $uninstaller = "$installDir\unins000.exe"
@@ -71,4 +76,29 @@ jobs:
         with:
           name: OracleWorkbench-Windows-installer
           path: release/OracleWorkbench-Setup.exe
+          if-no-files-found: error
+
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build and test Mac application
+        run: |
+          python -m pip install -r package/requirements.txt
+          PYTHONPATH=workbench python -m unittest discover -s workbench -p 'test_*.py'
+          python package/build.py
+          curl -fL https://raw.githubusercontent.com/markokr/rarfile/master/test/files/rar5-solid.rar -o "$RUNNER_TEMP/rar5-solid.rar"
+          release/OracleWorkbench.app/Contents/MacOS/OracleWorkbench --self-test "$RUNNER_TEMP/rar5-solid.rar"
+          codesign --verify --deep --strict release/OracleWorkbench.app
+          mkdir -p package/build/dmg
+          ditto release/OracleWorkbench.app package/build/dmg/OracleWorkbench.app
+          ln -s /Applications package/build/dmg/Applications
+          hdiutil create -volname '甲骨文工作台' -srcfolder package/build/dmg -ov -format UDZO release/OracleWorkbench-macOS-arm64.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OracleWorkbench-macOS-installer
+          path: release/OracleWorkbench-macOS-arm64.dmg
           if-no-files-found: error

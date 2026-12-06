@@ -21,6 +21,7 @@ from PIL import Image, ImageOps, ImageTk
 from extract_oracle import IMAGE_EXTS, brush_mask, process
 from oracle_font import GLYPH_SCALE, build_font, export_image as export_glyph_image, merge_fonts
 from oracle_vector import ensure_vector
+from oracle_version import APP_VERSION
 
 
 def data_root():
@@ -138,7 +139,7 @@ class Workbench:
     def __init__(self, window):
         self.window = window
         configure_style(window)
-        window.title("甲骨文字体工作台")
+        window.title(f"甲骨文字体工作台 {APP_VERSION}")
         window.geometry("1210x700")
         window.minsize(760, 650)
         self.records = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
@@ -262,8 +263,28 @@ class Workbench:
         candidates = []
         if getattr(sys, "frozen", False):
             candidates.append(Path(sys._MEIPASS) / "tools" / ("7z.exe" if sys.platform == "win32" else "7zz"))
+        else:
+            tools = Path(__file__).resolve().parents[1] / "package" / "tools"
+            candidates.extend((tools / "mac" / "7zz", tools / "7z.exe"))
         candidates.extend(Path(name) for name in ("7z", "7zz", "7za"))
-        return next((path for path in candidates if path.is_file() or shutil.which(str(path))), None)
+        for candidate in candidates:
+            resolved = candidate if candidate.is_file() else shutil.which(str(candidate))
+            if resolved:
+                return Path(resolved).resolve()
+        return None
+
+    @staticmethod
+    def unpack_with_tool(archive, destination):
+        tool = Workbench.archive_tool()
+        if not tool:
+            raise ValueError("安装包缺少 RAR/7Z 解压组件，请安装最新完整版本。")
+        result = subprocess.run([str(tool), "x", "-y", "-p", "-sccUTF-8", f"-o{destination}", str(archive)],
+                                capture_output=True, stdin=subprocess.DEVNULL, text=True,
+                                encoding="utf-8", errors="replace",
+                                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+        if result.returncode:
+            details = (result.stdout + "\n" + result.stderr).strip()
+            raise ValueError(f"压缩包解压失败（{result.returncode}）：\n{details[-1800:]}")
 
     @staticmethod
     def archive_suffix(path):
@@ -311,17 +332,11 @@ class Workbench:
                                 with bundle.extractfile(member) as source, target.open("wb") as output:
                                     shutil.copyfileobj(source, output)
                 else:
-                    tool = self.archive_tool()
-                    if not tool:
-                        raise ValueError("RAR/7Z 需要 7-Zip。请使用新版安装包，或在电脑上安装 7-Zip 后重试。")
-                    result = subprocess.run([str(tool), "x", "-y", f"-o{extracted}", str(archive)],
-                                            capture_output=True, text=True)
-                    if result.returncode:
-                        details = (result.stderr or result.stdout or "").strip().splitlines()
-                        message = details[-1] if details else f"错误码 {result.returncode}"
-                        raise ValueError(f"压缩包解压失败：{message}")
+                    self.unpack_with_tool(archive, extracted)
                 image_files = sorted(path for path in extracted.rglob("*")
-                                     if path.is_file() and path.suffix.lower() in IMAGE_EXTS
+                                     if path.is_file() and not path.is_symlink()
+                                     and path.resolve().is_relative_to(extracted.resolve())
+                                     and path.suffix.lower() in IMAGE_EXTS
                                      and not any(part.startswith(".") for part in path.relative_to(extracted).parts))
                 for source in image_files:
                     relative = source.relative_to(extracted)
@@ -344,9 +359,9 @@ class Workbench:
                 self.series.set(series[0])
             self.scan()
             self.status.set(f"导入完成：{len(series)} 个系列，新增 {imported} 张，跳过 {skipped} 张同名图片。"
-                            if series else "ZIP 中没有可导入的图片。")
+                            if series else "压缩包中没有可导入的图片。")
 
-        self.run("正在导入系列 ZIP…", work, done)
+        self.run("正在导入系列压缩包…", work, done)
 
     def button(self, parent, label, command, *, primary=False):
         button = ttk.Button(parent, text=label, command=command,
@@ -1542,7 +1557,7 @@ class Workbench:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--self-test"]:
+    if sys.argv[1:2] == ["--self-test"]:
         with TemporaryDirectory() as folder:
             root = Path(folder)
             sample = root / "sample.png"
@@ -1553,7 +1568,20 @@ if __name__ == "__main__":
             export_glyph_image(svg, root / "export.svg")
             export_glyph_image(svg, root / "export.png", "png", 512)
             build_font([("刀", svg)], "Oracle Workbench Test", root / "sample.ttf")
-        print(f"Self-test passed. Project data directory: {ROOT}")
+            with ZipFile(root / "test.zip", "w") as archive:
+                archive.write(sample, "动物/字.png")
+            Workbench.unpack_with_tool(root / "test.zip", root / "zip-test")
+            assert (root / "zip-test" / "动物" / "字.png").read_bytes() == sample.read_bytes()
+            tool = Workbench.archive_tool()
+            subprocess.run([str(tool), "a", str(root / "test.7z"), str(sample)], check=True,
+                           capture_output=True)
+            Workbench.unpack_with_tool(root / "test.7z", root / "7z-test")
+            assert (root / "7z-test" / "sample.png").read_bytes() == sample.read_bytes()
+            if len(sys.argv) > 2:
+                Workbench.unpack_with_tool(Path(sys.argv[2]), root / "rar-test")
+                assert (root / "rar-test" / "stest1.txt").stat().st_size == 2048
+                assert (root / "rar-test" / "stest2.txt").stat().st_size == 2048
+        print(f"Self-test passed ({APP_VERSION}). Project data directory: {ROOT}")
         raise SystemExit(0)
     window = tk.Tk()
     Workbench(window)
