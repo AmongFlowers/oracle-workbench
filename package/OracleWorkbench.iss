@@ -1,7 +1,7 @@
 [Setup]
 AppId=OracleWorkbench
 AppName=甲骨文工作台
-AppVersion=1.1
+AppVersion=1.2
 DefaultDirName={localappdata}\Programs\OracleWorkbench
 DefaultGroupName=甲骨文工作台
 PrivilegesRequired=lowest
@@ -22,6 +22,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "..\release\OracleWorkbench.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "runtime\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\甲骨文工作台"; Filename: "{app}\OracleWorkbench.exe"

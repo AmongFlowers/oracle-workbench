@@ -24,8 +24,21 @@ jobs:
           if (-not (Test-Path package/tools/7z.exe)) { exit 1 }
           if (-not (Test-Path package/tools/7z.dll)) { exit 1 }
       - name: Bundle application
+        shell: pwsh
         run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Visual C++ redistributable directory was not found.' }
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory |
+            Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
+          if (-not $crt) { throw 'Visual C++ x64 runtime was not found.' }
+          New-Item -ItemType Directory -Force package/runtime | Out-Null
+          Copy-Item "$($crt.FullName)\*.dll" package/runtime -Force
+          foreach ($name in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            if (-not (Test-Path "package/runtime/$name")) { throw "Missing runtime: $name" }
+          }
           python -m pip install -r package/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PYTHONPATH = "workbench"
           python -m unittest discover -s workbench -p "test_*.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -43,6 +56,9 @@ jobs:
           $installDir = "$env:LOCALAPPDATA\OracleWorkbench-Test"
           $install = Start-Process release/OracleWorkbench-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$installDir" -Wait -PassThru
           if ($install.ExitCode -ne 0) { exit $install.ExitCode }
+          foreach ($name in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            if (-not (Test-Path "$installDir\$name")) { throw "Installer did not deploy $name" }
+          }
           $test = Start-Process "$installDir\OracleWorkbench.exe" -ArgumentList '--self-test' -Wait -PassThru
           if ($test.ExitCode -ne 0) { exit $test.ExitCode }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\甲骨文工作台.lnk")) { exit 1 }

@@ -49,7 +49,20 @@ elif sys.platform == "win32":
     options.append("--onefile")
     for tool in prepare_windows_tools(code):
         options.extend(["--add-binary", f"{tool};tools"])
+    runtime = code / "package" / "runtime"
+    required_runtime = ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+    for filename in required_runtime:
+        if not (runtime / filename).is_file():
+            raise FileNotFoundError(f"构建缺少 Visual C++ x64 运行库：{runtime / filename}")
+    for library in sorted(runtime.glob("*.dll")):
+        options.extend(["--add-binary", f"{library};."])
 else:
     raise SystemExit("Build requires macOS or Windows.")
 subprocess.run([sys.executable, "-m", "PyInstaller", *options,
                 str(code / "workbench" / "oracle_workbench.py")], check=True)
+if sys.platform == "win32":
+    from PyInstaller.archive.readers import CArchiveReader
+    bundled = {filename.lower() for filename in CArchiveReader(str(code / "release" / f"{name}.exe")).toc}
+    for filename in required_runtime:
+        if filename not in bundled:
+            raise RuntimeError(f"安装程序构建失败：可执行文件中缺少 {filename}")
